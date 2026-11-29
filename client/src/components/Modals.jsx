@@ -2,11 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { 
   FolderPlus, Edit2, Trash2, FolderInput, Settings, 
   FileText, X, Check, AlertTriangle, Copy, Folder, 
-  ArrowUp, Compass, HardDrive, Info, ArrowRight, Plus
+  ArrowUp, Compass, HardDrive, Info, ArrowRight, Plus,
+  Heart, HelpCircle, FolderTree
 } from 'lucide-react';
 import { DialogShell } from './DialogShell.jsx';
-import { browseFilesystem, pickFolderNative, photoImageUrl } from '../api.js';
+import { browseFilesystem, pickFolderNative, fetchPhotos, photoImageUrl } from '../api.js';
 import { resolvePhotoRange, sanitizeFolderName } from '../photoRange.js';
+import { MARK_GROUPS, planGatherMarked } from '../gatherMarked.js';
 
 // 1. Create Subfolder Modal
 export function CreateFolderModal({ isOpen, onClose, onSubmit, parentPath, parentName }) {
@@ -707,6 +709,127 @@ export function RangeGroupModal({ isOpen, onClose, onConfirm, onSelect, photos, 
             </button>
           </div>
         </form>
+    </DialogShell>
+  );
+}
+
+// Gather marked photos: move every favorite / pick / maybe / reject photo of the
+// current folder into one sub-folder per mark, undone together.
+const MARK_STYLE = {
+  favorite: { icon: Heart, color: 'text-red-400' },
+  pick: { icon: Check, color: 'text-emerald-300' },
+  maybe: { icon: HelpCircle, color: 'text-amber-300' },
+  reject: { icon: X, color: 'text-stone-400' },
+};
+const defaultGatherSettings = () => Object.fromEntries(
+  MARK_GROUPS.map(group => [group.id, { enabled: true, folder: group.defaultFolder }]),
+);
+
+export function GatherMarkedModal({ isOpen, onClose, onConfirm, currentFolder, isMoving = false }) {
+  const [settings, setSettings] = useState(defaultGatherSettings);
+  const [photos, setPhotos] = useState(null);
+  const [loadError, setLoadError] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    setSettings(defaultGatherSettings());
+    setPhotos(null);
+    setLoadError('');
+    fetchPhotos(currentFolder, 'all', 'name-asc')
+      .then(result => { if (!cancelled) setPhotos(result.photos); })
+      .catch(err => { if (!cancelled) setLoadError(err.message || 'Không tải được danh sách ảnh'); });
+    return () => { cancelled = true; };
+  }, [isOpen, currentFolder]);
+
+  if (!isOpen) return null;
+
+  const plan = photos ? planGatherMarked(photos, settings, currentFolder) : null;
+  const update = (id, patch) => setSettings(prev => ({ ...prev, [id]: { ...prev[id], ...patch } }));
+  const where = currentFolder || 'Thư mục gốc';
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    if (!plan || plan.hasErrors || plan.total === 0) return;
+    onConfirm(plan.moves);
+  };
+
+  const inputClass = 'w-full min-w-0 px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-rose-500/50 focus:border-rose-500 text-sm disabled:opacity-40';
+
+  return (
+    <DialogShell
+      title="Gom ảnh theo đánh dấu"
+      description={currentFolder ? `Ảnh trong “${currentFolder}”.` : 'Toàn bộ ảnh trong mọi thư mục con.'}
+      icon={FolderTree}
+      onClose={onClose}
+      size="max-w-xl"
+      bodyClassName="flex min-h-0 flex-1 flex-col"
+    >
+      <form onSubmit={handleSubmit} className="min-h-0 space-y-4 overflow-y-auto p-6">
+        {!plan && !loadError && <p className="text-sm text-slate-400">Đang đọc danh sách ảnh…</p>}
+        {loadError && <p role="alert" className="text-sm text-rose-400">{loadError}</p>}
+
+        {plan && (
+          <div className="space-y-2">
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-x-3 px-1 text-[11px] font-medium text-slate-400">
+              <span>Đánh dấu</span>
+              <span>Gom vào thư mục (trong “{where}”)</span>
+            </div>
+            {plan.groups.map(group => {
+              const { icon: Icon, color } = MARK_STYLE[group.id];
+              const setting = settings[group.id];
+              return (
+                <div key={group.id} className={`rounded-xl border p-3 transition ${group.enabled ? 'border-slate-700 bg-slate-950/40' : 'border-slate-800 bg-transparent'}`}>
+                  <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] items-center gap-3">
+                    <label className="flex min-w-0 cursor-pointer items-center gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={group.enabled}
+                        onChange={e => update(group.id, { enabled: e.target.checked })}
+                        className="h-4 w-4 shrink-0 accent-rose-600"
+                      />
+                      <Icon className={`h-4 w-4 shrink-0 ${color}`} aria-hidden="true" />
+                      <span className="truncate text-sm font-medium text-slate-100">{group.label}</span>
+                      <span className={`ml-auto shrink-0 rounded-md px-2 py-0.5 text-xs font-semibold ${group.enabled && group.files.length ? 'bg-rose-950/70 text-rose-200' : 'bg-slate-800 text-slate-400'}`}>
+                        {group.enabled ? group.files.length : 0} ảnh
+                      </span>
+                    </label>
+                    <input
+                      value={setting.folder}
+                      onChange={e => update(group.id, { folder: e.target.value })}
+                      disabled={!group.enabled}
+                      aria-label={`Thư mục cho ảnh ${group.label}`}
+                      className={`${inputClass} font-mono`}
+                    />
+                  </div>
+                  {group.enabled && group.alreadyThere > 0 && (
+                    <p className="mt-1.5 text-[11px] text-slate-500">{group.alreadyThere} ảnh đã nằm sẵn trong thư mục này, giữ nguyên.</p>
+                  )}
+                  {group.error && <p className="mt-1.5 text-[11px] text-rose-300">⚠ {group.error}</p>}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <ul className="list-disc space-y-1 pl-4 text-[11px] leading-relaxed text-slate-500">
+          <li>Ảnh có nhiều đánh dấu (VD vừa Yêu thích vừa Giữ lại) đi vào nhóm <strong className="text-slate-400">phía trên</strong>. Bỏ tích Yêu thích để chia theo Giữ lại / Cân nhắc / Bỏ qua.</li>
+          <li>Ảnh chưa đánh dấu không bị di chuyển. Trùng tên sẽ tự thêm hậu tố _1, _2…</li>
+          <li>File được chuyển thật trên ổ đĩa; đánh giá, album, ghi chú đi theo ảnh. Có thể bấm “Hoàn tác” ngay sau khi gom.</li>
+        </ul>
+
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+          <button type="button" onClick={onClose} className="px-4 py-2 text-sm text-slate-300 hover:text-white hover:bg-slate-800 rounded-xl transition">Huỷ</button>
+          <button
+            type="submit"
+            disabled={isMoving || !plan || plan.hasErrors || plan.total === 0}
+            className="px-5 py-2 text-sm font-medium bg-rose-600 hover:bg-rose-500 text-paper rounded-xl shadow-lg shadow-rose-900/40 transition flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Check className="w-4 h-4" />
+            {isMoving ? 'Đang gom…' : plan?.total ? `Gom ${plan.total} ảnh vào ${plan.moves.length} thư mục` : 'Không có ảnh cần gom'}
+          </button>
+        </div>
+      </form>
     </DialogShell>
   );
 }

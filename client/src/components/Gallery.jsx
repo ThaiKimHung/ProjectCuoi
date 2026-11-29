@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight, ArrowUpDown, Check, CheckCircle2, CheckSquare, ChevronRight, Ellipsis, EyeOff, Filter, Folder,
-  FolderInput, Grid2X2, Grid3X3, Heart, HelpCircle, Image as ImageIcon, Keyboard, LayoutGrid, List,
+  FolderInput, FolderTree, Grid2X2, Grid3X3, Heart, HelpCircle, Image as ImageIcon, Keyboard, LayoutGrid, List,
   MessageSquare, RotateCcw, Search, Send, Sparkles, Square, Tag, X,
 } from 'lucide-react';
 import { PhotoCard } from './PhotoCard.jsx';
@@ -196,6 +196,7 @@ export function Gallery({
   virtualAlbums = {},
   onOpenMoveModal,
   onOpenRangeGroup,
+  onOpenGatherMarked,
   onOpenCompare,
   onOpenExportModal,
   onOpenQuotaModal,
@@ -589,6 +590,20 @@ export function Gallery({
             >
               <FolderInput className="h-4 w-4 text-stone-400" />
               <span className="hidden sm:inline">Gom từ ảnh → đến ảnh</span>
+            </button>
+          )}
+
+          {onOpenGatherMarked && (
+            <button
+              type="button"
+              onClick={onOpenGatherMarked}
+              disabled={!(pickedCount || maybeCount || rejectedCount || favoriteCount)}
+              className="gallery-control disabled:opacity-50"
+              title="Chuyển ảnh Yêu thích / Giữ lại / Cân nhắc / Bỏ qua vào thư mục riêng"
+              aria-label="Gom ảnh theo đánh dấu"
+            >
+              <FolderTree className="h-4 w-4 text-stone-400" />
+              <span className="hidden sm:inline">Gom theo đánh dấu</span>
             </button>
           )}
 

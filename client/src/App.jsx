@@ -36,7 +36,7 @@ import {
 } from './reviewCheckpoint.js';
 import { 
   CreateFolderModal, RenameFolderModal, DeleteFolderModal, 
-  MoveModal, SettingsModal, StateViewModal, RangeGroupModal 
+  MoveModal, SettingsModal, StateViewModal, RangeGroupModal, GatherMarkedModal
 } from './components/Modals.jsx';
 
 // Helper to flatten recursive tree into list with depths
@@ -131,6 +131,7 @@ export default function App() {
   // Keyboard cursor on the photo grid; follows the last photo opened in the Lightbox.
   const [gridCursor, setGridCursor] = useState(null);
   const [rangeModal, setRangeModal] = useState(false);
+  const [gatherModal, setGatherModal] = useState(false);
   const [moveNotice, setMoveNotice] = useState(null);
   const [movePending, setMovePending] = useState(false);
   const movePendingRef = useRef(false);
@@ -516,6 +517,18 @@ export default function App() {
     );
     if (moved) {
       setRangeModal(false);
+      setSelectedFiles([]);
+    }
+  };
+
+  // Gather marked photos: one folder per mark (favorite / pick / maybe / reject), undone together.
+  const handleGatherMarked = async (groups) => {
+    const moved = await runPhotoMove(
+      () => movePhotoGroups(groups),
+      count => `Đã gom ${count} ảnh theo đánh dấu vào ${groups.map(group => `“${group.label}”`).join(', ')}.`,
+    );
+    if (moved) {
+      setGatherModal(false);
       setSelectedFiles([]);
     }
   };
@@ -1014,7 +1027,7 @@ export default function App() {
   }, [currentFolder]);
 
   // Esc clears the selection when nothing else (viewer, dialog) is open.
-  const anyOverlayOpen = Boolean(activePhotoPath) || moveModal.isOpen || rangeModal || compareModal.isOpen ||
+  const anyOverlayOpen = Boolean(activePhotoPath) || moveModal.isOpen || rangeModal || gatherModal || compareModal.isOpen ||
     annotationModal.isOpen || createModal.isOpen || renameModal.isOpen || deleteModal.isOpen || settingsModal ||
     stateModal || quotaModalOpen || exportModal || backupModal || duplicateModal || resetViewedModal;
   useEffect(() => {
@@ -1566,6 +1579,7 @@ export default function App() {
           virtualAlbums={virtualAlbums}
           onOpenMoveModal={(files) => setMoveModal({ isOpen: true, files })}
           onOpenRangeGroup={() => setRangeModal(true)}
+          onOpenGatherMarked={() => setGatherModal(true)}
           onOpenCompare={handleOpenCompare}
           onOpenExportModal={handleOpenExport}
           onOpenQuotaModal={() => setQuotaModalOpen(true)}
@@ -1642,6 +1656,14 @@ export default function App() {
         isMoving={movePending}
         photos={displayedPhotos}
         folders={flatFolders}
+        currentFolder={currentFolder}
+      />
+
+      <GatherMarkedModal
+        isOpen={gatherModal}
+        onClose={() => setGatherModal(false)}
+        onConfirm={handleGatherMarked}
+        isMoving={movePending}
         currentFolder={currentFolder}
       />
 

@@ -20,6 +20,7 @@
 3. **Di chuyển, Chọn Dải Ảnh (`Shift + Click`) & Gán Album Hàng Loạt:**
    - **Chọn một dải ảnh (`Shift + click`):** Chọn ảnh đầu rồi giữ `Shift` + nhấp vào ảnh cuối để chọn toàn bộ dải ảnh liền nhau theo thứ tự hiển thị (giữ nguyên các ảnh đã chọn trước đó).
    - **Kéo & Thả (Drag and Drop):** Kéo ảnh từ danh sách thả trực tiếp vào tên thư mục con ở thanh bên trái.
+   - **Gom theo đánh dấu:** Một nút bấm chuyển toàn bộ ảnh **Yêu thích / Giữ lại / Cân nhắc / Bỏ qua** vào thư mục riêng (`Yeu_Thich`, `Giu_Lai`, `Can_Nhac`, `Bo_Qua` — đổi tên được) trong thư mục đang xem; ảnh nhiều đánh dấu vào nhóm ưu tiên cao hơn, có thể hoàn tác.
    - **Thao tác hàng loạt:** Chuyển thư mục, gán hoặc gỡ khỏi Album ảo, đánh giá `Giữ lại` / `Cân nhắc` / `Bỏ qua` cho nhiều ảnh cùng lúc.
    - **Hoàn tác an toàn (`Ctrl+Z` / `Cmd+Z` & Hoàn tác chuyển ảnh):** Hỗ trợ hoàn tác đánh giá, gắn album hàng loạt và hoàn tác lệnh di chuyển file vật lý về đúng thư mục gốc.
    - **Bảo toàn trạng thái:** Khi ảnh được chuyển vào thư mục con, trạng thái "Đã xem", đánh giá, album ảo, điểm duyệt và ghi chú tự động cập nhật sang đường dẫn mới.
