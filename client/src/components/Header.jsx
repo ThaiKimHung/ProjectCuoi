@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Aperture, Archive, Copy, Ellipsis, EyeOff, FileText, Folder, Redo2, Send, Settings, Undo2 } from 'lucide-react';
+import { Aperture, Archive, Copy, Ellipsis, EyeOff, FileText, Folder, Globe, LogOut, Redo2, Send, Settings, Undo2 } from 'lucide-react';
 
 export function Header({
   isInactive,
@@ -16,6 +16,10 @@ export function Header({
   onOpenDuplicates,
   onOpenBackup,
   onOpenResetViewed,
+  isRemote,
+  isShareActive,
+  onOpenShare,
+  onLogoutRemote,
 }) {
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsRef = useRef(null);
@@ -115,6 +119,34 @@ export function Header({
         <button type="button" onClick={onOpenSettings} className="studio-icon" aria-label="Cài đặt" title="Cài đặt thư mục ảnh">
           <Settings className="h-4 w-4" />
         </button>
+        {isRemote && (
+          <button
+            type="button"
+            onClick={onLogoutRemote}
+            className="inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-studio-line bg-studio-raised px-2.5 text-xs font-medium text-stone-200 hover:bg-white/5 sm:min-h-9"
+            title="Đăng xuất phiên xem từ xa"
+          >
+            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Đăng xuất</span>
+          </button>
+        )}
+          <button
+            type="button"
+            onClick={onOpenShare}
+            className={`relative inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition sm:min-h-9 ${
+              isShareActive
+                ? 'border-emerald-600/60 bg-emerald-950/50 text-emerald-200 hover:bg-emerald-900/50'
+                : 'border-studio-line bg-studio-raised text-stone-200 hover:bg-white/5'
+            }`}
+            aria-label="Chia sẻ từ xa"
+            title={isShareActive ? 'Đang chia sẻ từ xa (Bấm để xem link & mật khẩu)' : 'Chia sẻ cho người khác xem từ xa'}
+          >
+            <Globe className={`h-3.5 w-3.5 ${isShareActive ? 'text-emerald-400' : ''}`} aria-hidden="true" />
+            <span className="hidden sm:inline">{isShareActive ? 'Đang chia sẻ' : 'Chia sẻ'}</span>
+            {isShareActive && (
+              <span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden="true" />
+            )}
+          </button>
         <button type="button" onClick={onOpenExportModal} className="studio-primary" aria-label="Xuất cho studio" title="Xuất cho studio">
           <Send className="h-4 w-4" />
           <span className="hidden sm:inline">Xuất cho studio</span>

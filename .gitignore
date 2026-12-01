@@ -18,3 +18,6 @@ Thumbs.db
 # Local app data & personal photos
 data/
 photos/
+
+# Local Vercel project link
+.vercel/

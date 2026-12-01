@@ -1,13 +1,121 @@
-const BASE_URL = '/api';
+const STORAGE_API_BASE_KEY = 'pc_remote_api_base';
+const STORAGE_SHARE_TOKEN_KEY = 'pc_share_token';
+
+function normalizeApiBase(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
+
+function getStorage(key) {
+  try {
+    if (typeof sessionStorage === 'undefined') return '';
+    return sessionStorage.getItem(key) || '';
+  } catch {
+    return '';
+  }
+}
+
+function setStorage(key, value) {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    if (value) {
+      sessionStorage.setItem(key, value);
+    } else {
+      sessionStorage.removeItem(key);
+    }
+  } catch {
+    // ignore storage quota / privacy mode errors
+  }
+}
+
+// Read ?api=<tunnel-url> or ?server=<tunnel-url> on initial load (used for Vercel -> local tunnel)
+if (typeof window !== 'undefined' && window.location?.search) {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const paramUrl = params.get('api') || params.get('server');
+    if (paramUrl) {
+      const normalized = normalizeApiBase(paramUrl);
+      if (normalized) {
+        const previous = getStorage(STORAGE_API_BASE_KEY);
+        if (previous !== normalized) {
+          setStorage(STORAGE_SHARE_TOKEN_KEY, '');
+        }
+        setStorage(STORAGE_API_BASE_KEY, normalized);
+      }
+      params.delete('api');
+      params.delete('server');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash || ''}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  } catch {
+    // ignore invalid URL params
+  }
+}
+
+export function getApiBaseUrl() {
+  const stored = getStorage(STORAGE_API_BASE_KEY);
+  if (stored) return stored;
+  const envUrl = typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL;
+  return normalizeApiBase(envUrl || '');
+}
+
+export function setApiBaseUrl(rawUrl) {
+  const normalized = normalizeApiBase(rawUrl);
+  if (rawUrl && !normalized) {
+    throw new Error('URL máy chủ không hợp lệ (cần bắt đầu bằng https:// hoặc http://).');
+  }
+  const previous = getApiBaseUrl();
+  if (previous !== normalized) {
+    setStorage(STORAGE_SHARE_TOKEN_KEY, '');
+  }
+  setStorage(STORAGE_API_BASE_KEY, normalized);
+  return normalized;
+}
+
+export function clearApiBaseUrl() {
+  setStorage(STORAGE_API_BASE_KEY, '');
+  setStorage(STORAGE_SHARE_TOKEN_KEY, '');
+}
+
+export function getShareToken() {
+  return getStorage(STORAGE_SHARE_TOKEN_KEY);
+}
+
+export function setShareToken(token) {
+  setStorage(STORAGE_SHARE_TOKEN_KEY, typeof token === 'string' ? token.trim() : '');
+}
+
+export function clearShareToken() {
+  setStorage(STORAGE_SHARE_TOKEN_KEY, '');
+}
 
 async function apiClient(endpoint, options = {}) {
-  const url = `${BASE_URL}${endpoint}`;
+  const { skipAuthEvent = false, ...fetchOptions } = options;
+  const base = getApiBaseUrl();
+  const url = `${base}/api${endpoint}`;
+  const token = getShareToken();
+
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(fetchOptions.headers || {}),
+  };
+  if (token && !headers.Authorization) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
   const config = {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options.headers || {}),
-    },
+    credentials: 'include',
+    ...fetchOptions,
+    headers,
   };
 
   const res = await fetch(url, config);
@@ -21,14 +129,25 @@ async function apiClient(endpoint, options = {}) {
   }
 
   if (!res.ok) {
+    if (res.status === 401 && data && typeof data === 'object' && data.code === 'SHARE_AUTH_REQUIRED'
+      && token === getShareToken() && base === getApiBaseUrl()) {
+      clearShareToken();
+      if (!skipAuthEvent && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('pc:share-auth-required'));
+      }
+    }
     const errorMsg = (data && typeof data === 'object' && data.error) 
       || (typeof data === 'string' && data) 
       || `Lỗi máy chủ: HTTP ${res.status}`;
     const error = new Error(errorMsg);
     error.status = res.status;
+    error.code = data && typeof data === 'object' ? data.code : undefined;
     throw error;
   }
 
+  if (!contentType.includes('application/json')) {
+    throw new Error('Máy chủ API trả về dữ liệu không hợp lệ. Hãy kiểm tra địa chỉ kết nối.');
+  }
   return data;
 }
 
@@ -38,7 +157,57 @@ async function apiClient(endpoint, options = {}) {
 export function photoImageUrl(kind, photo) {
   const params = new URLSearchParams({ path: photo.relPath });
   if (photo.mtime) params.set('v', String(Math.round(photo.mtime)));
-  return `${BASE_URL}/${kind}?${params}`;
+  const token = getShareToken();
+  if (token) params.set('st', token);
+  return `${getApiBaseUrl()}/api/${kind}?${params}`;
+}
+
+export function fetchShareStatus() {
+  return apiClient('/share/status', { cache: 'no-store', skipAuthEvent: true });
+}
+
+export async function loginRemoteShare(password) {
+  const result = await apiClient('/share/login', {
+    method: 'POST',
+    body: JSON.stringify({ password }),
+    skipAuthEvent: true,
+  });
+  if (result?.token) {
+    setShareToken(result.token);
+  }
+  return result;
+}
+
+export async function logoutRemoteShare() {
+  const token = getShareToken();
+  const base = getApiBaseUrl();
+  try {
+    await apiClient('/share/logout', { method: 'POST', skipAuthEvent: true });
+  } finally {
+    if (token === getShareToken() && base === getApiBaseUrl()) clearShareToken();
+  }
+}
+
+export function startRemoteShare(options = {}) {
+  return apiClient('/share/start', {
+    method: 'POST',
+    body: JSON.stringify(options),
+  });
+}
+
+export function stopRemoteShare() {
+  return apiClient('/share/stop', { method: 'POST' });
+}
+
+export function updateShareSettings(settings) {
+  return apiClient('/share/settings', {
+    method: 'POST',
+    body: JSON.stringify(settings),
+  });
+}
+
+export function revokeRemoteSessions() {
+  return apiClient('/share/sessions/revoke', { method: 'POST' });
 }
 
 export function fetchConfig() {

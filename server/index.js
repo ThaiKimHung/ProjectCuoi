@@ -53,34 +53,122 @@ import {
   assertWithinRoot,
   isImageFile
 } from './fileManager.js';
+import {
+  initShareService,
+  isRemoteRequest,
+  isAllowedHost,
+  isAllowedCorsOrigin,
+  isRemoteAuthenticated,
+  attemptRemoteLogin,
+  getSessionCookieHeader,
+  logoutRemoteSession,
+  revokeAllRemoteSessions,
+  getShareStatus,
+  updateShareSettings,
+  startShare,
+  stopShare,
+  shouldAutoStartShare,
+  cleanupShareOnExit,
+} from './shareService.js';
 
 const app = express();
 const HOST = '127.0.0.1'; // Strictly bound to loopback for security
 
-// Answer only requests addressed to this machine by name. A web page that rebinds its own
-// domain to 127.0.0.1 sends same-origin requests (no Origin header) carrying that domain.
-const LOCAL_HOST_HEADER = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
+// Answer local requests and, when remote sharing is active, requests addressed to the active tunnel host.
 app.use((req, res, next) => {
-  if (LOCAL_HOST_HEADER.test(req.headers.host || '')) return next();
+  if (isAllowedHost(req)) return next();
   res.status(403).send('Forbidden');
 });
 
-// Control CORS origin strictly to local origins
+// Control CORS origin strictly to local origins (and active tunnel / Vercel origins while sharing)
 app.use(cors({
   origin: (origin, callback) => {
-    if (!origin) return callback(null, true);
-    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+    if (isAllowedCorsOrigin(origin)) {
       return callback(null, true);
     }
     callback(new Error('Chặn bởi chính sách CORS'));
   },
   credentials: true,
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Share-Token'],
 }));
 app.use(express.json({ limit: '10mb' }));
 
 // Initialize services
 await initStorage();
 await initThumbnailCache();
+await initShareService();
+
+// 0. Remote Share & Authentication Endpoints
+app.get('/api/share/status', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(getShareStatus(req));
+});
+
+app.post('/api/share/login', (req, res) => {
+  const { password } = req.body || {};
+  const result = attemptRemoteLogin(req, password);
+  if (!result.ok) {
+    return res.status(result.status || 401).json({ error: result.error });
+  }
+  res.setHeader('Set-Cookie', getSessionCookieHeader(req, result.token, false));
+  res.json({ success: true, token: result.token });
+});
+
+app.post('/api/share/logout', (req, res) => {
+  logoutRemoteSession(req);
+  res.setHeader('Set-Cookie', getSessionCookieHeader(req, '', true));
+  res.json({ success: true });
+});
+
+function requireOwnerAccess(req, res, next) {
+  if (isRemoteAuthenticated(req)) return next();
+  return res.status(401).json({
+    error: 'Vui lòng nhập mật khẩu để truy cập từ xa.',
+    code: 'SHARE_AUTH_REQUIRED',
+  });
+}
+
+app.post('/api/share/start', requireOwnerAccess, async (req, res) => {
+  try {
+    await startShare({ useCloudflared: Boolean(req.body?.useCloudflared) });
+    res.json(getShareStatus(req));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/share/stop', requireOwnerAccess, (req, res) => {
+  stopShare();
+  res.json(getShareStatus(req));
+});
+
+app.post('/api/share/settings', requireOwnerAccess, async (req, res) => {
+  try {
+    await updateShareSettings(req.body || {});
+    res.json(getShareStatus(req));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/share/sessions/revoke', requireOwnerAccess, (req, res) => {
+  revokeAllRemoteSessions();
+  res.json(getShareStatus(req));
+});
+
+// Protect all other /api routes when accessed remotely via tunnel or Vercel
+app.use('/api', (req, res, next) => {
+  if (!isRemoteRequest(req)) return next();
+  if (isRemoteAuthenticated(req)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    return next();
+  }
+  return res.status(401).json({
+    error: 'Vui lòng nhập mật khẩu để truy cập từ xa.',
+    code: 'SHARE_AUTH_REQUIRED',
+  });
+});
 
 // 1. Config & Status
 app.get('/api/config', async (req, res) => {
@@ -172,6 +260,9 @@ app.get('/api/browse-filesystem', async (req, res) => {
 
 // Native macOS folder picker via Finder dialog
 app.post('/api/pick-folder-native', async (req, res) => {
+  if (isRemoteRequest(req)) {
+    return res.status(400).json({ error: 'Không thể mở hộp thoại Finder khi truy cập từ xa; hãy chọn thư mục ngay trong danh sách.' });
+  }
   if (process.platform !== 'darwin') {
     return res.status(400).json({ error: 'Chỉ hỗ trợ trên macOS' });
   }
@@ -250,7 +341,7 @@ async function sendCachedImage(req, res, makeImage) {
     const imagePath = await makeImage(fullPath, req, stats);
     if (res.headersSent) return;
     if (imagePath) {
-      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Cache-Control', isRemoteRequest(req) ? 'private, no-store' : 'private, max-age=86400');
       return res.sendFile(path.basename(imagePath), { root: path.dirname(imagePath) });
     }
 
@@ -287,7 +378,7 @@ app.get('/api/original', async (req, res) => {
       return res.status(404).send('File not found');
     }
 
-    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Cache-Control', isRemoteRequest(req) ? 'private, no-store' : 'private, max-age=3600');
     res.sendFile(fullPath);
   } catch (err) {
     res.status(err.message.includes('không hợp lệ') ? 400 : 500).send(err.message);
@@ -668,6 +759,36 @@ if (fs.existsSync(CLIENT_DIST)) {
   });
 }
 
-app.listen(PORT, HOST, () => {
+const server = app.listen(PORT, HOST, () => {
   console.log(`Backend server is running on http://${HOST}:${PORT}`);
+  if (shouldAutoStartShare()) {
+    startShare()
+      .then(status => {
+        console.log('\n🌐 [Chia sẻ từ xa] Đã sẵn sàng!');
+        if (status.tunnelUrl) console.log(`   Kết nối API    : ${status.tunnelUrl}`);
+        if (status.vercelShareUrl) console.log(`   Link Vercel    : ${status.vercelShareUrl}`);
+        console.log(`   Mật khẩu       : ${status.settings.accessCode}\n`);
+      })
+      .catch(err => {
+        console.warn(`⚠️  [Chia sẻ từ xa] Không thể tự động bật: ${err.message}`);
+      });
+  }
 });
+
+let shuttingDown = false;
+const shutdown = () => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  const tunnelStopped = cleanupShareOnExit();
+  const serverClosed = new Promise(resolve => server.close(resolve));
+  const deadline = setTimeout(() => process.exit(0), 2500);
+  deadline.unref();
+  Promise.all([tunnelStopped, serverClosed]).then(() => {
+    clearTimeout(deadline);
+    process.exit(0);
+  });
+};
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+process.on('exit', cleanupShareOnExit);

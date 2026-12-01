@@ -53,5 +53,5 @@ export async function startServer(t, project, cwd) {
     child.stderr.on('data', onData);
     child.once('exit', code => { clearTimeout(timer); reject(new Error(`server exited (${code}):\n${output}`)); });
   });
-  return { url: `http://127.0.0.1:${port}`, port };
+  return { url: `http://127.0.0.1:${port}`, port, child };
 }

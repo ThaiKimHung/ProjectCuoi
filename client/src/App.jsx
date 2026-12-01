@@ -4,7 +4,8 @@ import {
   createFolder, renameFolder, deleteFolder, movePhotos, movePhotoGroups, undoPhotoMove, 
   markPhotosViewed, resetViewedPhotos, toggleFavorite, saveNote, fetchViewedState,
   generateSamplePhotos, setPhotosTriage, togglePhotoInAlbum,
-  setAlbumMembership, createVirtualAlbum, deleteVirtualAlbum, updateAlbumQuota, saveUserSession
+  setAlbumMembership, createVirtualAlbum, deleteVirtualAlbum, updateAlbumQuota, saveUserSession,
+  fetchShareStatus, logoutRemoteShare, getApiBaseUrl, clearShareToken,
 } from './api.js';
 
 import { EyeOff, Play, X } from 'lucide-react';
@@ -25,6 +26,8 @@ import { AnnotationModal } from './components/AnnotationModal.jsx';
 import { QuotaModal } from './components/QuotaModal.jsx';
 import { DuplicatePhotosModal } from './components/DuplicatePhotosModal.jsx';
 import { CollectionBackupModal } from './components/CollectionBackupModal.jsx';
+import { ShareModal } from './components/ShareModal.jsx';
+import { RemoteAccessGate } from './components/RemoteAccessGate.jsx';
 import { DialogShell } from './components/DialogShell.jsx';
 import { findBurstNeighbor } from './photoBurst.js';
 import { addPhotoSelectionRange } from './photoSelection.js';
@@ -59,6 +62,12 @@ function flattenTree(node, depth = 0) {
 }
 
 export default function App() {
+  const [sessionKey, setSessionKey] = useState(0);
+  const resetSession = useCallback(() => setSessionKey(key => key + 1), []);
+  return <AppSession key={sessionKey} onSessionReset={resetSession} />;
+}
+
+function AppSession({ onSessionReset }) {
   // App State
   const [config, setConfig] = useState(null);
   const [tree, setTree] = useState(null);
@@ -152,6 +161,9 @@ export default function App() {
   const [resetViewedError, setResetViewedError] = useState('');
   const [quotaModalOpen, setQuotaModalOpen] = useState(false);
   const [rawStateData, setRawStateData] = useState(null);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [shareStatus, setShareStatus] = useState(null);
+  const [shareGate, setShareGate] = useState({ ready: false, mode: 'ok', error: '' });
 
   // Toast notification
   const [toast, setToast] = useState(null);
@@ -250,9 +262,63 @@ export default function App() {
     }
   }, [currentFolder, filter, sort, photosDir]);
 
-  useEffect(() => {
-    loadInitialData();
+  const bootShareAndData = useCallback(async () => {
+    try {
+      const status = await fetchShareStatus();
+      if (!status || typeof status !== 'object' || typeof status.shareEnabled !== 'boolean') {
+        setShareGate({ ready: true, mode: 'connect', error: '' });
+        return;
+      }
+      setShareStatus(status);
+      if (status.isRemote && !status.authenticated) {
+        setShareGate({ ready: true, mode: 'auth', error: '' });
+        return;
+      }
+      setShareGate({ ready: true, mode: 'ok', error: '' });
+      await loadInitialData();
+    } catch {
+      const hasCustomApi = Boolean(getApiBaseUrl());
+      setShareGate({
+        ready: true,
+        mode: 'connect',
+        error: hasCustomApi
+          ? 'Không kết nối được tới máy chủ ảnh từ xa. Hãy kiểm tra máy dev đã bật và đường link Tunnel còn hoạt động.'
+          : '',
+      });
+    }
   }, []);
+
+  useEffect(() => {
+    bootShareAndData();
+  }, [bootShareAndData]);
+
+  useEffect(() => {
+    const onAuthRequired = () => {
+      loadRequestIdRef.current += 1;
+      onSessionReset();
+    };
+    window.addEventListener('pc:share-auth-required', onAuthRequired);
+    return () => window.removeEventListener('pc:share-auth-required', onAuthRequired);
+  }, [onSessionReset]);
+
+  const handleOpenShare = async () => {
+    setShareModalOpen(true);
+    try {
+      const latest = await fetchShareStatus();
+      setShareStatus(latest);
+    } catch {
+      // keep existing status
+    }
+  };
+
+  const handleLogoutRemote = async () => {
+    // Invalidate the UI before the network request so in-flight work cannot update a new session.
+    loadRequestIdRef.current += 1;
+    const logout = logoutRemoteShare();
+    clearShareToken();
+    onSessionReset();
+    try { await logout; } catch { /* Local logout still succeeds offline. */ }
+  };
 
   useEffect(() => {
     loadPhotos(currentFolder, filter, sort);
@@ -1427,7 +1493,27 @@ export default function App() {
     () => (exportModal ? exportPhotos.filter(p => p.isFavorite) : []), [exportModal, exportPhotos]);
   const exportViewedPhotos = useMemo(
     () => (exportModal ? exportPhotos.filter(p => p.isViewed) : []), [exportModal, exportPhotos]);
-  const libraryCovered = exportModal || backupModal || duplicateModal || resetViewedModal;
+  const libraryCovered = exportModal || backupModal || duplicateModal || resetViewedModal || shareModalOpen;
+
+  if (!shareGate.ready) {
+    return (
+      <div className="studio flex min-h-screen items-center justify-center text-sm text-stone-400">
+        Đang kết nối Wedding Curator...
+      </div>
+    );
+  }
+
+  if (shareGate.mode !== 'ok') {
+    return (
+      <RemoteAccessGate
+        key={shareGate.mode}
+        mode={shareGate.mode}
+        initialError={shareGate.error}
+        onAuthenticated={onSessionReset}
+        onRetry={bootShareAndData}
+      />
+    );
+  }
 
   return (
     <div className="studio flex h-dvh flex-col overflow-hidden font-sans text-slate-100">
@@ -1494,6 +1580,10 @@ export default function App() {
           setResetViewedModal(true);
         } : undefined}
         onOpenExportModal={handleOpenExport}
+        isRemote={Boolean(shareStatus?.isRemote)}
+        isShareActive={Boolean(shareStatus?.shareEnabled && shareStatus?.status === 'running')}
+        onOpenShare={handleOpenShare}
+        onLogoutRemote={handleLogoutRemote}
       />
 
       {/* Main Body: Sidebar + Gallery */}
@@ -1671,6 +1761,7 @@ export default function App() {
         isOpen={settingsModal}
         onClose={() => setSettingsModal(false)}
         currentPath={config?.photosDir}
+        isRemote={Boolean(shareStatus?.isRemote)}
         onSave={handleSaveSettings}
       />
 
@@ -1779,6 +1870,14 @@ export default function App() {
         onCreateAlbum={handleCreateVirtualAlbum}
         onDeleteAlbum={handleDeleteVirtualAlbum}
         onSuccessToast={showToast}
+      />
+
+      <ShareModal
+        isOpen={shareModalOpen}
+        shareStatus={shareStatus}
+        onStatusChange={setShareStatus}
+        onClose={() => setShareModalOpen(false)}
+        onNotify={showToast}
       />
     </div>
   );

@@ -66,6 +66,63 @@ Sau đó mở trình duyệt và truy cập: **`http://localhost:3001`**
 
 ---
 
+## Chia sẻ qua Vercel khi máy đang chạy dev
+
+Ảnh vẫn nằm trên máy bạn. Vercel chạy giao diện; Cloudflare Tunnel kết nối giao diện với máy chủ ảnh local. Người có link và nhập đúng mật khẩu có **đầy đủ quyền như chủ máy trong ứng dụng**, gồm sửa/chuyển ảnh, đổi thư mục ảnh, xuất/khôi phục dữ liệu và quản lý chia sẻ. Mọi người cùng thao tác trên dữ liệu của máy chủ.
+
+### Thiết lập một lần
+
+1. Cài thư viện local bằng `npm install` và `npm install --prefix client` nếu chưa cài.
+2. Cài `cloudflared` theo [hướng dẫn Cloudflare](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/). Trên macOS có Homebrew: `brew install cloudflared`. Kiểm tra bằng `cloudflared --version`.
+3. Import repository vào Vercel. Đặt **Root Directory** ở thư mục gốc dự án (không đặt là `client`). Cấu hình `vercel.json` đã có:
+   - Install Command: `npm ci --prefix client --include=dev`
+   - Build Command: `npm run build --prefix client`
+   - Output Directory: `client/dist`
+   - Rewrite các đường dẫn giao diện về `index.html`.
+4. Sau khi deploy, lấy URL HTTPS của giao diện, ví dụ `https://ten-du-an.vercel.app`. Đảm bảo bản deploy cho phép người nhận mở trang; nếu bật Deployment Protection, họ vẫn cần quyền Vercel tương ứng.
+5. Chạy `npm run dev`, mở `http://localhost:5173`, bấm **Chia sẻ**, nhập URL Vercel, chọn mật khẩu và **Lưu cài đặt**. Cài đặt chỉ lưu local tại `data/share_config.json`.
+
+Không cần đặt `VITE_API_URL` cho tunnel tạm thời. Các thư mục `photos`, `data`, `.cache` và file `.env` được loại khỏi bản upload Vercel bằng `.vercelignore`.
+
+### Lệnh deploy và chạy chia sẻ
+
+```bash
+# Deploy giao diện production lên Vercel
+npm run deploy
+
+# Chạy dev và tự bật chia sẻ
+npm run share
+
+# Deploy thành công rồi chạy dev và bật chia sẻ
+npm run deploy:share
+```
+
+Lệnh `deploy` dùng [Vercel CLI](https://vercel.com/docs/cli/deploy) qua `npx`; lần đầu có thể yêu cầu cài CLI, đăng nhập và chọn/liên kết dự án. Chọn thư mục gốc hiện tại và giữ cấu hình build trong `vercel.json`. Thông tin liên kết `.vercel/` được bỏ qua bởi Git.
+
+Sau lần deploy đầu, mở ứng dụng local → **Chia sẻ**, nhập URL Vercel do lệnh deploy trả về và lưu trước khi sao chép link mời. `deploy:share` chỉ chạy chia sẻ nếu deploy thành công; cài đặt URL Vercel đã lưu được dùng cho các lần sau.
+
+### Mỗi lần chia sẻ
+
+```bash
+npm run dev:share
+```
+
+Mở ứng dụng local, bấm **Chia sẻ** → **Sao chép Link + Mật khẩu**, rồi tự gửi cho người nhận. Khách mở link Vercel này và nhập mật khẩu để vào ứng dụng; họ có đầy đủ công cụ và có thể đăng xuất bằng nút trên thanh đầu trang.
+
+Nếu muốn dùng lệnh `npm run dev` thông thường, bật **Tự động bật chia sẻ mỗi khi khởi động** trong hộp thoại Chia sẻ rồi lưu. Bạn cũng có thể để chế độ này tắt và bấm **Bật chia sẻ ngay** khi cần.
+
+Giữ máy và terminal chạy dev trong suốt phiên. `Ctrl+C`, thoát một tiến trình dev, tắt máy hoặc bấm **Tắt chia sẻ** sẽ ngắt các yêu cầu mới. Nếu tunnel bị ngắt, các phiên đăng nhập bị thu hồi; bật lại chia sẻ rồi gửi link mới. Ảnh đã được người nhận tải về không thể thu hồi.
+
+Đường link Cloudflare Quick Tunnel có thể đổi mỗi lần chạy; vì vậy dùng link mời mới trong hộp thoại **Chia sẻ**, không chỉ gửi URL Vercel trống. Địa chỉ kết nối API hiển thị trong hộp thoại dùng để kết nối thủ công khi cần, không phải link mời chính. Quick Tunnel phù hợp cho phiên dev tạm thời; xem [tài liệu Cloudflare](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
+
+Nếu không kết nối được, kiểm tra máy chủ còn chạy, `cloudflared` hoạt động, mật khẩu đúng và URL Vercel đã lưu khớp với trang khách đang mở. Khách chọn thư mục trên máy chủ qua trình duyệt thư mục trong ứng dụng; nút Finder chỉ dùng tại máy local.
+
+Có thể đổi cổng backend bằng `PORT` và cổng giao diện bằng `VITE_DEV_PORT` trong `.env` tại thư mục gốc. Ví dụ `PORT=3002` và `VITE_DEV_PORT=5174`; proxy và tunnel sẽ dùng đúng cổng backend. Nếu cổng giao diện bận, dev báo lỗi thay vì tự đổi cổng.
+
+Tham khảo cấu hình deploy: [Vite trên Vercel](https://vercel.com/docs/frameworks/frontend/vite).
+
+---
+
 ## ⌨️ Phím Tắt Khi Xem Toàn Màn Hình (Lightbox)
 
 | Phím | Chức năng |

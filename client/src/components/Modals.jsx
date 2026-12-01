@@ -256,7 +256,7 @@ export function MoveModal({ isOpen, onClose, onConfirm, files, folders, isMoving
 }
 
 // 5. Settings Modal (Choose Local Folder)
-export function SettingsModal({ isOpen, onClose, currentPath, onSave }) {
+export function SettingsModal({ isOpen, onClose, currentPath, onSave, isRemote }) {
   const [pathInput, setPathInput] = useState('');
   const [error, setError] = useState('');
   const [browserData, setBrowserData] = useState(null);
@@ -317,7 +317,7 @@ export function SettingsModal({ isOpen, onClose, currentPath, onSave }) {
 
         <form onSubmit={handleSubmit} className="p-6 flex-1 overflow-y-auto space-y-4">
           {/* Native Picker Button */}
-          <div className="flex items-center justify-between bg-purple-950/30 border border-purple-800/50 p-3.5 rounded-xl">
+          {!isRemote && <div className="flex items-center justify-between bg-purple-950/30 border border-purple-800/50 p-3.5 rounded-xl">
             <div className="text-xs text-purple-200">
               <span className="font-semibold block text-white text-sm mb-0.5">Mở cửa sổ Finder</span>
               Bấm để mở hộp thoại chọn thư mục chuẩn của máy tính Mac
@@ -331,7 +331,7 @@ export function SettingsModal({ isOpen, onClose, currentPath, onSave }) {
               <Compass className="w-4 h-4" />
               <span>{isPickingNative ? 'Đang mở Finder...' : 'Chọn từ Finder'}</span>
             </button>
-          </div>
+          </div>}
 
           {/* Quick Locations */}
           {browserData?.quickLocations && (
